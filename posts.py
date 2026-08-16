@@ -107,13 +107,13 @@ def tagged_posts(tag: str):
 def get_post(key: str):
     if key.isdigit():
         p = exec_query(
-            f"SELECT {LIST_COLUMNS}, content FROM posts WHERE id = %s",
+            f"SELECT {LIST_COLUMNS}, DATE_FORMAT(date, '%Y-%m-%d %H:%i') as date_value, content FROM posts WHERE id = %s",
             (int(key),),
             one=True,
         )
     else:
         p = exec_query(
-            f"SELECT {LIST_COLUMNS}, content FROM posts WHERE slug = %s",
+            f"SELECT {LIST_COLUMNS}, DATE_FORMAT(date, '%Y-%m-%d %H:%i') as date_value, content FROM posts WHERE slug = %s",
             (key,),
             one=True,
         )
