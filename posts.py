@@ -87,7 +87,7 @@ def attach_tags(posts):
 
 
 def recent_posts():
-    posts = exec_query(f"SELECT {LIST_COLUMNS} FROM posts ORDER BY date DESC") or []
+    posts = exec_query(f"SELECT {LIST_COLUMNS} FROM posts ORDER BY posts.date DESC") or []
     return attach_tags(posts)
 
 
@@ -97,7 +97,7 @@ def tagged_posts(tag: str):
         SELECT {LIST_COLUMNS}
         FROM posts JOIN posttags ON posttags.postid = posts.id
         WHERE posttags.tag = %s
-        ORDER BY date DESC
+        ORDER BY posts.date DESC
         """,
         (tag,),
     ) or []
