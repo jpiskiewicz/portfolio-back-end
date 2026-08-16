@@ -1,6 +1,7 @@
 data/base/*
 data/media/*
 !data/media/.gitkeep
+data/certs/*.pem
 __pycache__
 .pytest_cache
 *.DS_Store

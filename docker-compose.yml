@@ -57,14 +57,28 @@ services:
       - PUBLIC_ORIGIN=https://www.piskiewicz.org
     expose:
       - 80
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1/').then((r)=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 10s
     restart: on-failure
 
   web:
     image: nginx
     container_name: web
     depends_on:
-      - api
-      - svelte-app
+      api:
+        condition: service_started
+      svelte-app:
+        condition: service_healthy
     ports:
       - 80:80
       - 443:443
@@ -72,5 +86,5 @@ services:
       - ./data/conf:/etc/nginx/conf.d
       - ./data/static:/usr/share/nginx/html/static
       - ./data/media:/usr/share/nginx/html/media:ro
-      - ./data/certs:/etc/ssl
+      - ./data/certs:/etc/nginx/certs:ro
     restart: on-failure
