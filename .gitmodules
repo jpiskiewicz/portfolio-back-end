@@ -1,3 +1,3 @@
 [submodule "data/app"]
 	path = data/app
-	url = https://github.com/jpiskiewicz/portfolio-svelte.git
+	url = jakub@192.168.0.143:/srv/nas/git/portfolio-svelte
