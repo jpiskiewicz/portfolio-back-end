@@ -1,224 +1,339 @@
 #!/usr/bin/env python3
 
-from flask import Flask, request
-from flask_cors import CORS
-from mysql.connector import connect, Error, errorcode
-from datetime import datetime
-from json import dumps
-from pulsars import PulsarTree, rangeOfSight
 import os
-import sys
+import re
+import zipfile
+from io import BytesIO
+
+import frontmatter
+from flask import Flask, jsonify, request, make_response
+from flask_cors import CORS
+from werkzeug.exceptions import RequestEntityTooLarge
+
+from auth import (
+    bootstrap_admin,
+    clear_session_cookie,
+    client_ip,
+    create_session,
+    load_session,
+    login_limiter,
+    message_limiter,
+    password_hasher,
+    require_admin,
+    set_session_cookie,
+)
+from db import exec_query, init_pool, migrate, wait_for_db
+from media import (
+    MAX_MEDIA_BYTES,
+    associate,
+    delete_media,
+    list_media,
+    save_upload,
+    send_media,
+)
+from posts import (
+    all_tags,
+    delete_post,
+    get_post,
+    recent_posts,
+    save_post,
+    tagged_posts,
+)
+from pulsars import PulsarTree, rangeOfSight, search_sky
+
+SENSOR = (23.6, 15.8)
+FOCAL = 35
+EMAIL_RE = re.compile(
+    r"^(([^<>()[\]\\.,;:\s@\"]+(\.[^<>()[\]\\.,;:\s@\"]+)*)|(\".+\"))@"
+    r"((\[[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\])|"
+    r"(([a-zA-Z\-0-9]+\.)+[a-zA-Z]{2,}))$"
+)
 
 
-### UTILITIES ###
+def _cors_origins():
+    return [
+        os.environ.get("PUBLIC_ORIGIN", "https://www.piskiewicz.org"),
+        os.environ.get("ADMIN_ORIGIN", "https://admin.piskiewicz.org"),
+        "http://localhost:5173",
+        "http://admin.localhost:5173",
+    ]
 
-def done():
-    print("\033[92mDone.\033[0m", flush=True)
 
-def fail():
-    print("\033[91mThe service encountered an error.\n\033[0mRestarting...", flush=True)
-    sys.exit(1)
+def compute_range(north: float):
+    return rangeOfSight(SENSOR, FOCAL, north)
 
 
-### DATABASE ###
+def pulsar_payload(tree: PulsarTree, north: float):
+    r = compute_range(north)
+    found = search_sky(tree, *r)
+    return {"range": list(r), "pulsars": [p.returnVars() for p in found]}
 
-# Connect to the database
-def connectToDB():
-    try:
-        cn = connect(
-            host = "database",
-            user = "root",
-            password = os.environ.get("DB_PASS"),
-            database = "api"
+
+def create_app():
+    wait_for_db()
+    init_pool()
+    migrate()
+    bootstrap_admin()
+    tree = PulsarTree("pulsars.csv")
+
+    app = Flask(__name__)
+    app.config["MAX_CONTENT_LENGTH"] = MAX_MEDIA_BYTES + 1_048_576
+    app.secret_key = os.environ.get("SESSION_SECRET", os.urandom(32))
+    CORS(app, origins=_cors_origins(), supports_credentials=True)
+
+    @app.errorhandler(RequestEntityTooLarge)
+    def too_large(_e):
+        return jsonify({"error": "too large"}), 413
+
+    @app.get("/healthz")
+    def healthz():
+        return jsonify({"ok": True})
+
+    @app.get("/media/<path:filename>")
+    def public_media(filename):
+        if not re.fullmatch(r"[0-9a-f]{32}\.(jpg|jpeg|png|webp|gif)", filename):
+            return jsonify({"error": "not found"}), 404
+        return send_media(filename)
+
+    @app.post("/message")
+    def receive_message():
+        if not message_limiter.allow(client_ip() or "unknown"):
+            return jsonify({"error": "rate limited"}), 429
+        name = (request.form.get("name") or "")[:255]
+        email = (request.form.get("email") or "")[:255]
+        message = request.form.get("message") or ""
+        if not name or not email or not message:
+            return jsonify({"error": "missing fields"}), 400
+        if not EMAIL_RE.match(email):
+            return jsonify({"error": "invalid email"}), 400
+        if len(message) > 8192:
+            return jsonify({"error": "message too long"}), 400
+        ip = client_ip()
+        exec_query(
+            "INSERT INTO messages (ip, name, email, message, time) VALUES (%s, %s, %s, %s, NOW())",
+            (ip, name, email, message),
+            write=True,
         )
-        cn.autocommit = True
-        return cn;
-    except Error as e:
-        if (e.errno == errorcode.CR_CONN_HOST_ERROR):
-            print(
-                    "\033[91mGot error "
-                    + str(e.errno) +
-                    ". This means that the database is "
-                    "not yet initialized. Shutting down and waiting until "
-                    "the container gets restarted.\033[0m"
-                 )
-        else:
-            print(e)
-        fail()
+        return "Sent."
 
-def execQuery(q, array = True):
-    print("Executing query: %s..." % (q[:128]), flush=True)
-    conn = connectToDB()
-    try:
-        with conn.cursor(dictionary=True) as cursor:
-            cursor.execute(q)
-            if array:
-                result = cursor.fetchall()
-            else:
-                result = cursor.fetchone()
-            return result
-    except Error as e:
-        print("\033[91m%s\033[0m" % (e), flush=True)
-        fail()
+    @app.get("/pulsars/<north>")
+    def pulsars(north):
+        try:
+            n = float(north)
+        except ValueError:
+            return jsonify({"error": "invalid north"}), 400
+        return pulsar_payload(tree, n)
 
-# Runs a database query to get all tags for post with certain id.
-def getTags(id):
-    tags = execQuery(
-       """
-       SELECT name, colour, bgcolour FROM tags JOIN posttags
-       ON (posttags.postid = %d AND posttags.tag = tags.name)
-       """ % (id)
-    )
-    return tags
+    @app.get("/pulsars/range")
+    def pulsar_range():
+        try:
+            n = float(request.args.get("north", "53"))
+        except ValueError:
+            return jsonify({"error": "invalid north"}), 400
+        return list(compute_range(n))
 
-def tagInList(tag, l):
-    for t in l:
-        if tag[0] == t["name"]:
-            return True
-    return False
+    @app.post("/newp")
+    def newp():
+        return jsonify({"error": "gone; use /admin/posts"}), 410
 
-# Creating message table.
-def createMessageTable():
-    # Make a new table.
-    print("Creating new 'messages' table...")
-    execQuery("CREATE TABLE IF NOT EXISTS messages (id INT(10) UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY, ip INT(4) UNSIGNED NOT NULL, name VARCHAR(255) NOT NULL, email VARCHAR(255) NOT NULL, message TEXT NOT NULL, time DATETIME)");
-    done()
+    @app.get("/posts/recent")
+    def recent():
+        return recent_posts()
 
-def createPostTable():
-    print("Creating new 'posts' table.")
-    execQuery(
-        """
-        CREATE TABLE IF NOT EXISTS posts (
-            id INT(10) UNSIGNED NOT NULL PRIMARY KEY,
-            image TINYINT NOT NULL,
-            title VARCHAR(255) NOT NULL,
-            description VARCHAR(255) NOT NULL,
-            date DATETIME NOT NULL,
-            author VARCHAR(255) NOT NULL,
-            content TEXT NOT NULL
+    @app.get("/posts/tagsearch/<string:tag>")
+    def tagsearch(tag):
+        return tagged_posts(tag)
+
+    @app.get("/posts/<string:key>")
+    def chosen_post(key):
+        p = get_post(key)
+        if not p:
+            return jsonify({"error": "not found"}), 404
+        return p
+
+    @app.post("/auth/login")
+    def login():
+        if not os.environ.get("ADMIN_PASSWORD_HASH"):
+            return jsonify({"error": "admin not configured"}), 503
+        if not login_limiter.allow(client_ip() or "unknown"):
+            return jsonify({"error": "rate limited"}), 429
+        body = request.get_json(silent=True) or request.form
+        username = (body.get("username") or "").strip()
+        password = body.get("password") or ""
+        row = exec_query(
+            "SELECT id, username, password_hash FROM admin_users WHERE username = %s",
+            (username,),
+            one=True,
         )
-        """
-    )
-    done()
-    print("Creating new 'posttags' table.")
-    execQuery(
-        """
-        CREATE TABLE IF NOT EXISTS posttags (
-            relid INT(10) UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
-            postid INT(10) UNSIGNED NOT NULL,
-            tag VARCHAR(255) NOT NULL
-        )
-        """
-    )
-    done()
-    print("Creating new 'tags' table.")
-    execQuery(
-        """
-        CREATE TABLE IF NOT EXISTS tags (
-            name VARCHAR(255) NOT NULL PRIMARY KEY,
-            bgcolour VARCHAR(6) NOT NULL,
-            colour VARCHAR(6) NOT NULL
-        )
-        """
-    )
-    done()
+        if not row or not password_hasher.verify(password, row["password_hash"]):
+            return jsonify({"error": "invalid credentials"}), 401
+        token = create_session(row["id"])
+        resp = make_response(jsonify({"username": row["username"]}))
+        set_session_cookie(resp, token)
+        return resp
 
-### RUNTIME ###
+    @app.post("/auth/logout")
+    @require_admin
+    def logout():
+        exec_query("DELETE FROM sessions WHERE token_hash = %s", (request.admin["token_hash"],), write=True)
+        resp = make_response(jsonify({"ok": True}))
+        clear_session_cookie(resp)
+        return resp
 
-app = Flask(__name__)
-CORS(app)
+    @app.get("/auth/me")
+    def me():
+        session = load_session()
+        if not session:
+            return jsonify({"error": "unauthorized"}), 401
+        return jsonify({"username": session["username"]})
 
-# Routes
-@app.route("/message", methods=["POST"])
-def receiveMessage():
-    form = request.form
-    timeFormat = "%d, %m, %Y %H:%M"
-    time = datetime.now().strftime(timeFormat)
-    timestr = "STR_TO_DATE('%s', '%s')" % (time, timeFormat.replace("M", "i"))
-    payload = "INET_ATON('%s'), '%s', '%s', '%s', %s" % (request.remote_addr, form["name"], form["email"], form["message"], timestr)
-    execQuery("INSERT INTO messages (ip, name, email, message, time) VALUES (%s)" % (payload))
-    return "Sent."
+    @app.get("/admin/posts")
+    @require_admin
+    def admin_list():
+        return recent_posts()
 
-@app.route("/pulsars/<north>", methods=["GET"])
-def pulsars(north):
-    # Calculate range of visible coordinates in ecliptical
-    # coordinate system.
-    global r
-    r = rangeOfSight((23.6, 15.8), 35, float(north)) # Sensor size 23.6 mm x 15.8 mm
-    print("Got query for range of coordinates: xMin=%s, xMax=%s, yMin=%s, yMax=%s" % (r[0], r[1], r[2], r[3]), flush=True)
-    # Perform a range search for chosen coord range
-    # on the 2-dimensional tree and return results.
-    print("Searching...")
-    plst = pulsarT.rangeSearch(pulsarT.root, r)
-    done()
-    print("Search returned %s objects" % (len(plst)), flush=True)
-    returnList = []
-    for p in plst:
-        returnList.append(p.returnVars())
-    return returnList
+    @app.post("/admin/posts")
+    @require_admin
+    def admin_create():
+        body = request.get_json(silent=True) or {}
+        post, err = save_post(body)
+        if err:
+            return jsonify({"error": err[0]}), err[1]
+        associate(post["id"], body.get("hero_media_id"), body.get("content") or "")
+        return post, 201
 
-@app.route("/pulsars/range", methods=["GET"])
-def range():
-    if r:
-        return dumps(r)
-    else:
-        return "ERROR: Range cannot be fetched before pulsar coordinates.", 404
+    @app.put("/admin/posts/<int:post_id>")
+    @require_admin
+    def admin_update(post_id):
+        body = request.get_json(silent=True) or {}
+        post, err = save_post(body, post_id=post_id)
+        if err:
+            return jsonify({"error": err[0]}), err[1]
+        associate(post["id"], body.get("hero_media_id"), body.get("content") or "")
+        return post
 
-@app.route("/newp", methods=["POST"])
-def newp():
-    data = request.json
-    for post in data:
-        print("Handling post: '%s'" % (post["title"]))
-        timeFormat = "%d.%m.%Y %H:%M"
-        payloadT = "STR_TO_DATE('%s', '%s')" % (post["date"], timeFormat.replace("M", "i"))
-        payload = "%d, %d, '%s', '%s', %s, '%s', '%s'" % (post["id"], post["image"], post["title"], post["description"], payloadT, post["author"], post["content"])
-        query = "REPLACE INTO posts (id, image, title, description, date, author, content) VALUES (%s)" % (payload)
-        execQuery(query)
-        tagsAlreadyIn = getTags(post["id"])
-        for tag in post["tags"]:
-            # If the post is being replaced, do not duplicate tags.
-            if tagInList(tag, tagsAlreadyIn):
-                continue;
-            payload = "%d, '%s'" % (post["id"], tag[0])
-            query = "INSERT INTO posttags (postid, tag) VALUES (%s)" % (payload)
-            execQuery(query)
-            payload = "'%s', '%s', '%s'" % (tag[0], tag[1][0], tag[1][1])
-            query = "INSERT IGNORE INTO tags (name, bgcolour, colour) VALUES (%s)" % (payload)
-            execQuery(query)
-    return "Done."
+    @app.delete("/admin/posts/<int:post_id>")
+    @require_admin
+    def admin_delete(post_id):
+        if not delete_post(post_id):
+            return jsonify({"error": "not found"}), 404
+        return jsonify({"ok": True})
 
-POST_DATE_FORMAT = "'%M %D %Y at %H:%i'"
+    @app.get("/admin/tags")
+    @require_admin
+    def admin_tags():
+        return all_tags()
 
-# This route is used for displaying previews of posts in blog showcase components.
-@app.route("/posts/recent", methods=["GET"])
-def recent():
-    posts = execQuery("SELECT id, image, title, description, DATE_FORMAT(date, %s) as date FROM posts" % (POST_DATE_FORMAT))
-    for p in posts:
-        p["tags"] = getTags(p["id"])
-    return posts
+    @app.get("/admin/media")
+    @require_admin
+    def admin_media_list():
+        rows = list_media()
+        for row in rows:
+            row["url"] = f"/media/{row['id']}.{row['ext']}"
+        return rows
 
-@app.route("/posts/<int:id>", methods=["GET"])
-def chosenPost(id):
-    p = execQuery("SELECT id, image, title, description, DATE_FORMAT(date, %s) as date, author, content FROM posts WHERE (id = %d)" % (POST_DATE_FORMAT, id), array=False)
-    p["tags"] = getTags(p["id"])
-    return p
+    @app.post("/admin/media")
+    @require_admin
+    def admin_media_upload():
+        uploaded = request.files.get("file")
+        if not uploaded:
+            return jsonify({"error": "file required"}), 400
+        kind = request.form.get("kind") or "body"
+        post_id = request.form.get("post_id")
+        post_id = int(post_id) if post_id and post_id.isdigit() else None
+        saved, err = save_upload(uploaded, kind=kind, post_id=post_id, make_hero_webp=(kind == "hero"))
+        if err:
+            return jsonify({"error": err[0]}), err[1]
+        return saved, 201
 
-@app.route("/posts/tagsearch/<string:tag>")
-def taggedPosts(tag):
-    query = """
-            SELECT id, title, description, DATE_FORMAT(date, %s) as date FROM posts JOIN posttags
-            ON (posttags.tag = '%s' AND posts.id = posttags.postid)
-            """ % (POST_DATE_FORMAT, tag)
-    posts = execQuery(query)
-    for p in posts:
-        p["tags"] = getTags(p["id"])
-    return posts
+    @app.delete("/admin/media/<string:media_id>")
+    @require_admin
+    def admin_media_delete(media_id):
+        ok, err = delete_media(media_id)
+        if err:
+            return jsonify({"error": err[0]}), err[1]
+        return jsonify({"ok": True})
+
+    @app.post("/admin/posts/import")
+    @require_admin
+    def admin_import():
+        md_file = request.files.get("markdown") or request.files.get("file")
+        if not md_file:
+            return jsonify({"error": "markdown required"}), 400
+        raw = md_file.read()
+        try:
+            post = frontmatter.loads(raw.decode("utf-8"))
+        except Exception:
+            return jsonify({"error": "invalid markdown"}), 400
+
+        meta = dict(post.metadata or {})
+        content = post.content or ""
+        uploads = {}
+
+        hero_file = request.files.get("hero")
+        archive = request.files.get("images") or request.files.get("zip")
+        extras = request.files.getlist("body") or request.files.getlist("images[]")
+
+        if archive and archive.filename and archive.filename.endswith(".zip"):
+            try:
+                with zipfile.ZipFile(BytesIO(archive.read())) as zf:
+                    for info in zf.infolist():
+                        if info.is_dir():
+                            continue
+                        data = zf.read(info)
+                        class _F:
+                            filename = os.path.basename(info.filename)
+                            def read(self_inner):
+                                return data
+                        saved, err = save_upload(_F(), kind="body")
+                        if not err:
+                            uploads[os.path.basename(info.filename)] = saved["url"]
+            except zipfile.BadZipFile:
+                return jsonify({"error": "invalid zip"}), 400
+
+        for extra in extras:
+            if not extra or not extra.filename:
+                continue
+            saved, err = save_upload(extra, kind="body")
+            if not err:
+                uploads[os.path.basename(extra.filename)] = saved["url"]
+
+        hero_path = None
+        hero_media_id = None
+        if hero_file and hero_file.filename:
+            saved, err = save_upload(hero_file, kind="hero", make_hero_webp=True)
+            if err:
+                return jsonify({"error": err[0]}), err[1]
+            hero_path = saved["url"]
+            hero_media_id = saved["id"]
+        elif meta.get("hero") and meta["hero"] in uploads:
+            hero_path = uploads[meta["hero"]]
+
+        for name, url in uploads.items():
+            content = content.replace(f"]({name})", f"]({url})")
+            content = content.replace(f"](./{name})", f"]({url})")
+
+        body = {
+            "title": meta.get("title") or "",
+            "description": meta.get("description") or "",
+            "author": meta.get("author") or "Jakub Piśkiewicz",
+            "date": str(meta.get("date") or ""),
+            "slug": meta.get("slug"),
+            "tags": meta.get("tags") or [],
+            "content": content,
+            "hero_path": hero_path,
+            "hero_media_id": hero_media_id,
+        }
+        saved_post, err = save_post(body)
+        if err:
+            return jsonify({"error": err[0], "draft": body}), err[1]
+        associate(saved_post["id"], hero_media_id, content)
+        return saved_post, 201
+
+    return app
+
 
 if __name__ == "__main__":
-    createMessageTable()
-    createPostTable()
-    pulsarT = PulsarTree("pulsars.csv")
-    # Initialize the range of sight.
-    r = None
-    port = int(os.environ.get('PORT', 80))
-    app.run(debug=True, host='0.0.0.0', port=port)
+    application = create_app()
+    port = int(os.environ.get("PORT", 80))
+    application.run(debug=os.environ.get("FLASK_ENV") == "development", host="0.0.0.0", port=port)

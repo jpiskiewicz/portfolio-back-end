@@ -1,0 +1,8 @@
+data/base
+data/media
+.git
+.venv
+**/node_modules
+**/__pycache__
+**/.svelte-kit
+**/build

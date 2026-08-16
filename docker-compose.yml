@@ -1,25 +1,50 @@
 services:
   database:
-    image: mysql:oracle
+    image: mysql:8.4
     container_name: database
     volumes:
       - ./data/base:/var/lib/mysql
     environment:
-      - MYSQL_ROOT_PASSWORD=${DB_PASS}
-      - MYSQL_DATABASE=api
+      MYSQL_DATABASE: api
+      MYSQL_USER: api
+      MYSQL_PASSWORD: ${DB_PASS}
+      MYSQL_ROOT_PASSWORD: ${DB_PASS}
+    command: ["--character-set-server=utf8mb4", "--collation-server=utf8mb4_unicode_ci"]
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "mysqladmin ping -h 127.0.0.1 -uapi -p$$MYSQL_PASSWORD --silent || exit 1",
+        ]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 20s
     restart: on-failure
 
   api:
     image: api
     container_name: api
     depends_on:
-      - database
+      database:
+        condition: service_healthy
     build:
       context: .
     expose:
       - 80
     environment:
+      - DB_HOST=database
+      - DB_USER=api
+      - DB_NAME=api
       - DB_PASS
+      - SESSION_SECRET
+      - ADMIN_USERNAME=admin
+      - ADMIN_PASSWORD_HASH
+      - PUBLIC_ORIGIN=https://www.piskiewicz.org
+      - ADMIN_ORIGIN=https://admin.piskiewicz.org
+      - MEDIA_ROOT=/app/media
+    volumes:
+      - ./data/media:/app/media
     restart: on-failure
 
   svelte-app:
@@ -27,8 +52,9 @@ services:
     container_name: svelte-app
     build:
       context: ./data/app
-    volumes:
-      - ./data/app:/home/node/app
+    environment:
+      - INTERNAL_API_URL=http://api
+      - PUBLIC_ORIGIN=https://www.piskiewicz.org
     expose:
       - 80
     restart: on-failure
@@ -38,11 +64,13 @@ services:
     container_name: web
     depends_on:
       - api
+      - svelte-app
     ports:
       - 80:80
       - 443:443
     volumes:
       - ./data/conf:/etc/nginx/conf.d
       - ./data/static:/usr/share/nginx/html/static
+      - ./data/media:/usr/share/nginx/html/media:ro
       - /etc/ssl:/etc/ssl
     restart: on-failure

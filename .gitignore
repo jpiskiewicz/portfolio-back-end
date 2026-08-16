@@ -1,4 +1,10 @@
-base/*
+data/base/*
+data/media/*
+!data/media/.gitkeep
 __pycache__
+.pytest_cache
 *.DS_Store
 *.swp
+.env
+.venv
+venv

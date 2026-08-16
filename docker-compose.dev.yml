@@ -1,0 +1,8 @@
+services:
+  api:
+    ports:
+      - "8080:80"
+    environment:
+      - DB_PASS
+      - FLASK_ENV=development
+      - ADMIN_ORIGIN=http://admin.localhost:5173
