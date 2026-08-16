@@ -31,6 +31,7 @@ from media import (
     save_upload,
     send_media,
 )
+from messages import list_messages
 from posts import (
     all_tags,
     delete_post,
@@ -223,6 +224,11 @@ def create_app():
     @require_admin
     def admin_tags():
         return all_tags()
+
+    @app.get("/admin/messages")
+    @require_admin
+    def admin_messages():
+        return list_messages()
 
     @app.get("/admin/media")
     @require_admin
