@@ -20,7 +20,7 @@ services:
       timeout: 5s
       retries: 30
       start_period: 20s
-    restart: on-failure
+    restart: unless-stopped
 
   api:
     image: api
@@ -45,7 +45,7 @@ services:
       - MEDIA_ROOT=/app/media
     volumes:
       - ./data/media:/app/media
-    restart: on-failure
+    restart: unless-stopped
 
   svelte-app:
     image: svelte-app
@@ -87,4 +87,4 @@ services:
       - ./data/static:/usr/share/nginx/html/static
       - ./data/media:/usr/share/nginx/html/media:ro
       - ./data/certs:/etc/nginx/certs:ro
-    restart: on-failure
+    restart: unless-stopped
