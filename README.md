@@ -72,7 +72,7 @@ PERMETTERE_API_TOKEN=dev-token python scripts/mock_permettere.py
 
 Then start the API as usual (`docker compose … api` or a local Flask process with the same env). Frontend calls go to `/api/permettere/runs…` and are rewritten to the Flask routes.
 
-Upstream contract (Permettere `cursor/runs-read-api-c4c4`): bearer token via `Authorization: Bearer …`; `GET /api/runs?state=current|past` returns `{"runs":[…]}`; `GET /api/runs/{id}`; `GET /api/runs/{id}/log` is SSE (`log` → `{"line"}`, final `done` → `{"status"}`). Run fields: `id`, `sha`, `title`, `actor`, `status`, timestamps (+ optional `owner` / `repo` / `pr_number` / `check_run_id`). The proxy also accepts `commit_title` if an older Permettere build still emits it.
+Upstream contract (Permettere `cursor/runs-read-api-c4c4`): bearer token via `Authorization: Bearer …`; `GET /api/runs?state=current|past` returns `{"runs":[…]}`; `GET /api/runs/{id}`; `GET /api/runs/{id}/log` is SSE (`log` → `{"line"}`, final `done` → `{"status"}`). Run fields: `id`, `sha`, `title`, `actor`, `status`, timestamps (+ optional `owner` / `repo` / `pr_number` / `check_run_id`).
 
 ## Pulsar map check
 

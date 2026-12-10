@@ -28,8 +28,7 @@ class _Upstream:
             "past1": {
                 "id": "past1",
                 "sha": "feedface",
-                # Alias still emitted by Permettere cursor/runs-read-api-c4c4.
-                "commit_title": "fix: alias title field",
+                "title": "fix: past run title",
                 "actor": "jpiskiewicz",
                 "status": "success",
                 "created_at": "2026-12-01T10:00:00Z",
@@ -157,15 +156,15 @@ def test_list_and_get_normalize_title(upstream):
     assert len(current) == 1
     assert current[0]["id"] == "abc123"
     assert current[0]["title"] == "feat: example"
-    assert "commit_title" not in current[0]
     assert upstream.seen_auth[-1] == "Bearer test-token"
 
     past = permettere.list_runs("past")
-    assert past[0]["title"] == "fix: alias title field"
+    assert past[0]["title"] == "fix: past run title"
 
     detail = permettere.get_run("abc123")
     assert detail["sha"] == "deadbeefcafebabe"
     assert detail["status"] == "in_progress"
+    assert detail["title"] == "feat: example"
 
 
 def test_get_unknown_and_unsafe(upstream):

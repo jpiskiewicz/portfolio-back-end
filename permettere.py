@@ -6,7 +6,7 @@ Upstream contract (bearer-token protected):
   GET /api/runs/{id}/log  (text/event-stream)
 
 Run JSON fields used by the dashboard:
-  id, sha, title (commit_title accepted as alias), actor, status,
+  id, sha, title, actor, status,
   created_at / started_at / finished_at / updated_at
 
 List responses are wrapped as {"runs": [...]}.
@@ -73,15 +73,11 @@ def _normalize_run(raw: Any) -> dict[str, Any] | None:
     run_id = raw.get("id")
     if not isinstance(run_id, str) or not run_id:
         return None
-    # Final contract uses `title`; current Permettere branch still emits commit_title.
-    title = raw.get("title")
-    if title is None:
-        title = raw.get("commit_title")
     status = raw.get("status") or ""
     return {
         "id": run_id,
         "sha": raw.get("sha") or "",
-        "title": title or "",
+        "title": raw.get("title") or "",
         "actor": raw.get("actor") or "",
         "status": status if status in VALID_STATUSES else status,
         "created_at": raw.get("created_at"),
