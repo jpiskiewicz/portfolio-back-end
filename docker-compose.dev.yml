@@ -7,5 +7,8 @@ services:
       - FLASK_ENV=development
       - ADMIN_ORIGIN=http://admin.localhost:5173
       - TRAIN_RUNS_ROOT=/app/runs
+      - PERMETTERE_BASE_URL=${PERMETTERE_BASE_URL:-http://host.docker.internal:8091}
+      - PERMETTERE_API_TOKEN=${PERMETTERE_API_TOKEN:-dev-token}
+      - PERMETTERE_TIMEOUT_SECONDS=30
     volumes:
       - /srv/nas/dev/imabop/runs:/app/runs:ro

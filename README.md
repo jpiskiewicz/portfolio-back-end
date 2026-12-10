@@ -53,6 +53,27 @@ The API logs in as the `api` user, not `root`.
 
 There is no Makefile. Production Compose does **not** bind-mount the frontend source; the Node image is multi-stage and contains `build/` only.
 
+## Permettere runs dashboard
+
+The public site exposes `/permettere-runs` (Current / Past tabs and a streaming log view). The Flask API proxies Permettere’s bearer-token API so the browser never sees `PERMETTERE_API_TOKEN`.
+
+Set in `.env`:
+
+```bash
+PERMETTERE_BASE_URL=http://127.0.0.1:8091
+PERMETTERE_API_TOKEN=dev-token
+```
+
+Without a live Permettere instance, run the mock:
+
+```bash
+PERMETTERE_API_TOKEN=dev-token python scripts/mock_permettere.py
+```
+
+Then start the API as usual (`docker compose … api` or a local Flask process with the same env). Frontend calls go to `/api/permettere/runs…` and are rewritten to the Flask routes.
+
+Upstream contract (Permettere `cursor/runs-read-api-c4c4`): bearer token via `Authorization: Bearer …`; `GET /api/runs?state=current|past` returns `{"runs":[…]}`; `GET /api/runs/{id}`; `GET /api/runs/{id}/log` is SSE (`log` → `{"line"}`, final `done` → `{"status"}`). Run fields: `id`, `sha`, `title`, `actor`, `status`, timestamps (+ optional `owner` / `repo` / `pr_number` / `check_run_id`). The proxy also accepts `commit_title` if an older Permettere build still emits it.
+
 ## Pulsar map check
 
 On a desktop viewport (≥ 577 px), open `/#contact`.

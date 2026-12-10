@@ -46,6 +46,9 @@ services:
       - TRAIN_RUNS_ROOT=/app/runs
       - TRAIN_RUNS_MAX_AGE_DAYS=7
       - TRAIN_RUNS_REFRESH_SECONDS=60
+      - PERMETTERE_BASE_URL
+      - PERMETTERE_API_TOKEN
+      - PERMETTERE_TIMEOUT_SECONDS=30
     volumes:
       - ./data/media:/app/media
       - /srv/nas/dev/imabop/runs:/app/runs:ro

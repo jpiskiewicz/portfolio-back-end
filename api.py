@@ -41,6 +41,8 @@ from posts import (
     tagged_posts,
 )
 from pulsars import PulsarTree, rangeOfSight, search_sky
+from permettere import get_run, is_configured as permettere_configured
+from permettere import list_runs_response, stream_log
 from train_runs import TrainRunsCache
 
 SENSOR = (23.6, 15.8)
@@ -164,6 +166,25 @@ def create_app():
         if not run:
             return jsonify({"error": "not found"}), 404
         return jsonify(run)
+
+    @app.get("/permettere/runs")
+    def permettere_runs_list():
+        if not permettere_configured():
+            return jsonify({"error": "permettere not configured"}), 503
+        state = (request.args.get("state") or "current").strip()
+        return list_runs_response(state)
+
+    @app.get("/permettere/runs/<string:run_id>")
+    def permettere_runs_detail(run_id):
+        if not permettere_configured():
+            return jsonify({"error": "permettere not configured"}), 503
+        return jsonify(get_run(run_id))
+
+    @app.get("/permettere/runs/<string:run_id>/log")
+    def permettere_runs_log(run_id):
+        if not permettere_configured():
+            return jsonify({"error": "permettere not configured"}), 503
+        return stream_log(run_id)
 
     @app.post("/auth/login")
     def login():
