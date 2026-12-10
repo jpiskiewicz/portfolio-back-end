@@ -41,6 +41,7 @@ from posts import (
     tagged_posts,
 )
 from pulsars import PulsarTree, rangeOfSight, search_sky
+from train_runs import TrainRunsCache
 
 SENSOR = (23.6, 15.8)
 FOCAL = 35
@@ -76,6 +77,7 @@ def create_app():
     migrate()
     bootstrap_admin()
     tree = PulsarTree("pulsars.csv")
+    train_runs = TrainRunsCache()
 
     app = Flask(__name__)
     app.config["MAX_CONTENT_LENGTH"] = MAX_MEDIA_BYTES + 1_048_576
@@ -151,6 +153,17 @@ def create_app():
         if not p:
             return jsonify({"error": "not found"}), 404
         return p
+
+    @app.get("/train-runs")
+    def train_runs_list():
+        return jsonify(train_runs.list_runs())
+
+    @app.get("/train-runs/<string:run_id>")
+    def train_runs_detail(run_id):
+        run = train_runs.get_run(run_id)
+        if not run:
+            return jsonify({"error": "not found"}), 404
+        return jsonify(run)
 
     @app.post("/auth/login")
     def login():

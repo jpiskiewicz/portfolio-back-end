@@ -6,3 +6,6 @@ services:
       - DB_PASS
       - FLASK_ENV=development
       - ADMIN_ORIGIN=http://admin.localhost:5173
+      - TRAIN_RUNS_ROOT=/app/runs
+    volumes:
+      - /srv/nas/dev/imabop/runs:/app/runs:ro

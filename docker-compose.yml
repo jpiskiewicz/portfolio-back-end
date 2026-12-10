@@ -43,8 +43,12 @@ services:
       - PUBLIC_ORIGIN=https://www.piskiewicz.org
       - ADMIN_ORIGIN=https://admin.piskiewicz.org
       - MEDIA_ROOT=/app/media
+      - TRAIN_RUNS_ROOT=/app/runs
+      - TRAIN_RUNS_MAX_AGE_DAYS=7
+      - TRAIN_RUNS_REFRESH_SECONDS=60
     volumes:
       - ./data/media:/app/media
+      - /srv/nas/dev/imabop/runs:/app/runs:ro
     restart: unless-stopped
 
   svelte-app:
@@ -79,11 +83,14 @@ services:
         condition: service_started
       svelte-app:
         condition: service_healthy
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     ports:
       - 80:80
       - 443:443
     volumes:
       - ./data/conf:/etc/nginx/conf.d
+      - ./data/acme:/var/www/acme:ro
       - ./data/static:/usr/share/nginx/html/static
       - ./data/media:/usr/share/nginx/html/media:ro
       - ./data/certs:/etc/nginx/certs:ro
