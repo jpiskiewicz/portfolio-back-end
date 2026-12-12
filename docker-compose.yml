@@ -32,6 +32,8 @@ services:
       context: .
     expose:
       - 80
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     environment:
       - DB_HOST=database
       - DB_USER=api
@@ -46,7 +48,7 @@ services:
       - TRAIN_RUNS_ROOT=/app/runs
       - TRAIN_RUNS_MAX_AGE_DAYS=7
       - TRAIN_RUNS_REFRESH_SECONDS=60
-      - PERMETTERE_BASE_URL
+      - PERMETTERE_BASE_URL=http://host.docker.internal:8080
       - PERMETTERE_API_TOKEN
       - PERMETTERE_TIMEOUT_SECONDS=30
     volumes:
